@@ -8,6 +8,8 @@
     "postinstall": "prisma generate",
     "db:push": "prisma db push",
     "db:seed": "node prisma/seed.js",
+    "db:seed:batches": "node prisma/seed-batches.js",
+    "db:seed:all": "node prisma/seed.js && node prisma/seed-batches.js",
     "db:studio": "prisma studio"
   },
   "dependencies": {
