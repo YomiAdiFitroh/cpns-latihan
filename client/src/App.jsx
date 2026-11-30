@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Swal from "sweetalert2";
 
-const SIZES = [10, 20, 30];
+const FULL_SIZE = 110;
+const SIZES = [10, 20, 30, FULL_SIZE];
 // SKD asli: 110 soal dalam 100 menit (Kepmen PANRB 674/2026).
-// Waktu sesi dihitung proporsional lalu dibulatkan ke menit penuh (10 soal = 9 menit, 20 = 18, 30 = 27).
+// Waktu sesi dihitung proporsional lalu dibulatkan ke menit penuh (10 soal = 9 menit, 20 = 18, 30 = 27, 110 = 100).
 const minutesFor = (n) => Math.max(1, Math.round((n * 100) / 110));
 const limitFor = (n) => minutesFor(n) * 60;
 
@@ -52,6 +53,25 @@ async function api(path, options) {
 
 const fmt = (s) =>
   `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+
+// Apakah bank soal cukup untuk ukuran sesi ini? Kalau data bank belum termuat, server yang menentukan.
+function sizeAvailable(n, mode, stats) {
+  if (!stats) return true;
+  if (n === FULL_SIZE) {
+    return (
+      !mode &&
+      stats.counts.TWK >= SKD_TOTALS.TWK.count &&
+      stats.counts.TIU >= SKD_TOTALS.TIU.count &&
+      stats.counts.TKP >= SKD_TOTALS.TKP.count
+    );
+  }
+  return (mode ? stats.counts[mode] : stats.total) >= n;
+}
+
+function unavailableReason(n, mode) {
+  if (n === FULL_SIZE && mode) return "Khusus mode Campur";
+  return "Bank soal belum cukup";
+}
 
 function reducedMotion() {
   return (
@@ -181,6 +201,7 @@ export default function App() {
   const [view, setView] = useState("home");
   const [mode, setMode] = useState("");
   const [size, setSize] = useState(10);
+  const [stats, setStats] = useState(null);
   const [questions, setQuestions] = useState([]);
   const [answers, setAnswers] = useState({});
   const [index, setIndex] = useState(0);
@@ -197,6 +218,7 @@ export default function App() {
   const deadlineRef = useRef(0);
   const lockRef = useRef(false);
   const warnedRef = useRef(false);
+  const warned10Ref = useRef(false);
 
   async function loadHistory() {
     try {
@@ -206,9 +228,23 @@ export default function App() {
     }
   }
 
+  async function loadStats() {
+    try {
+      setStats(await api("/api/stats"));
+    } catch {
+      /* info bank opsional, abaikan kalau gagal */
+    }
+  }
+
   useEffect(() => {
     loadHistory();
+    loadStats();
   }, []);
+
+  // Kalau ukuran sesi yang dipilih tidak tersedia (misalnya pindah ke mode TWK), kembali ke 10 soal
+  useEffect(() => {
+    if (!sizeAvailable(size, mode, stats)) setSize(10);
+  }, [size, mode, stats]);
 
   // Hitung mundur berdasarkan jam sebenarnya, jadi tidak meleset walau tab sempat tidur
   useEffect(() => {
@@ -228,15 +264,66 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remaining, view]);
 
-  // Peringatan saat sisa waktu 1 menit
+  // Peringatan sisa 10 menit (sesi panjang) dan sisa 1 menit
   useEffect(() => {
-    if (view === "quiz" && !submitted && limit > 90 && remaining === 60 && !warnedRef.current) {
+    if (view !== "quiz" || submitted) return;
+    if (limit > 1800 && remaining <= 600 && remaining > 60 && !warned10Ref.current) {
+      warned10Ref.current = true;
+      toast.fire({ icon: "info", title: "Sisa 10 menit. Cek soal yang masih kosong." });
+    }
+    if (limit > 90 && remaining <= 60 && remaining > 0 && !warnedRef.current) {
       warnedRef.current = true;
       toast.fire({ icon: "warning", title: "Sisa 1 menit! Cek soal yang masih kosong." });
     }
   }, [remaining, view, submitted, limit]);
 
+  // Cegah kehilangan progres karena tidak sengaja menutup atau me-refresh halaman
+  useEffect(() => {
+    if (view !== "quiz" || submitted) return;
+    const warn = (e) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [view, submitted]);
+
+  // Pintasan keyboard seperti CAT: A sampai E memilih jawaban, panah kiri/kanan pindah soal
+  useEffect(() => {
+    if (view !== "quiz" || submitted) return;
+    const onKey = (e) => {
+      if (Swal.isVisible()) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = ((e.target && e.target.tagName) || "").toLowerCase();
+      if (tag === "input" || tag === "textarea") return;
+      const q = questions[index];
+      if (!q) return;
+      const i = LETTERS.map((l) => l.toLowerCase()).indexOf(e.key.toLowerCase());
+      if (i >= 0 && i < q.options.length) {
+        setAnswers((a) => ({ ...a, [q.id]: q.options[i].id }));
+      } else if (e.key === "ArrowRight") {
+        setIndex((n) => Math.min(questions.length - 1, n + 1));
+      } else if (e.key === "ArrowLeft") {
+        setIndex((n) => Math.max(0, n - 1));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [view, submitted, questions, index]);
+
   async function start() {
+    if (size === FULL_SIZE) {
+      const { isConfirmed } = await swal.fire({
+        icon: "info",
+        title: "Siap simulasi penuh?",
+        text: "110 soal dalam 100 menit, sama seperti ujian asli. Cari tempat yang tenang dan jangan menutup halaman ini selama sesi.",
+        showCancelButton: true,
+        confirmButtonText: "Gas mulai",
+        cancelButtonText: "Nanti dulu",
+        reverseButtons: true,
+      });
+      if (!isConfirmed) return;
+    }
     setLoading(true);
     try {
       const qs = await api(`/api/questions/random?count=${size}${mode ? `&category=${mode}` : ""}`);
@@ -252,6 +339,7 @@ export default function App() {
       const lim = limitFor(qs.length);
       lockRef.current = false;
       warnedRef.current = false;
+      warned10Ref.current = false;
       deadlineRef.current = Date.now() + lim * 1000;
       setQuestions(qs);
       setAnswers({});
@@ -363,6 +451,14 @@ export default function App() {
     const pctLeft = limit > 0 ? (remaining / limit) * 100 : 0;
     const timerClass = remaining <= 10 ? "critical" : remaining <= 60 ? "urgent" : "";
 
+    // Kelompokkan nomor soal per subtes supaya mudah dicari di sesi panjang
+    const groups = [];
+    questions.forEach((x, i) => {
+      const last = groups[groups.length - 1];
+      if (last && last.category === x.category) last.items.push([x, i]);
+      else groups.push({ category: x.category, items: [[x, i]] });
+    });
+
     return (
       <>
         <div className={`timerbar ${timerClass}`}>
@@ -402,19 +498,26 @@ export default function App() {
             </div>
           </section>
 
-          <div className="ljk" aria-label="Nomor soal">
-            {questions.map((x, i) => (
-              <button
-                key={x.id}
-                disabled={submitted}
-                className={`ljk-dot ${answers[x.id] !== undefined ? "done" : ""} ${
-                  i === index ? "current" : ""
-                }`}
-                aria-label={`Soal ${i + 1}${answers[x.id] !== undefined ? ", sudah dijawab" : ""}`}
-                onClick={() => setIndex(i)}
-              >
-                {i + 1}
-              </button>
+          <div aria-label="Nomor soal" style={{ marginBottom: 18 }}>
+            {groups.map((g, gi) => (
+              <div key={gi} style={{ marginBottom: 10 }}>
+                {groups.length > 1 && <small className="hint">{g.category}</small>}
+                <div className="ljk" style={{ marginBottom: 0, marginTop: 4 }}>
+                  {g.items.map(([x, i]) => (
+                    <button
+                      key={x.id}
+                      disabled={submitted}
+                      className={`ljk-dot ${answers[x.id] !== undefined ? "done" : ""} ${
+                        i === index ? "current" : ""
+                      }`}
+                      aria-label={`Soal ${i + 1}${answers[x.id] !== undefined ? ", sudah dijawab" : ""}`}
+                      onClick={() => setIndex(i)}
+                    >
+                      {i + 1}
+                    </button>
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
 
@@ -441,6 +544,9 @@ export default function App() {
             </button>
           </div>
 
+          <p className="hint" style={{ marginTop: 14 }}>
+            Tips: tekan A sampai E untuk memilih jawaban, panah kiri dan kanan untuk pindah soal.
+          </p>
           <button className="linklike" disabled={submitted} onClick={quit}>
             Keluar dari sesi
           </button>
@@ -501,7 +607,10 @@ export default function App() {
       verdict = result.passedAll
         ? {
             title: "Aman! Semua subtes lewat ambang batas 🎉",
-            note: "Ini estimasi dari sesi pendek ya. Ujian aslinya 110 soal, jadi tetap rutin latihan.",
+            note:
+              result.review.length >= FULL_SIZE
+                ? "Ini hasil simulasi penuh, tapi tetap rutin latihan supaya hasilnya konsisten."
+                : "Ini estimasi dari sesi pendek ya. Ujian aslinya 110 soal, jadi tetap rutin latihan.",
           }
         : {
             title: "Hampir, masih ada subtes di bawah ambang",
@@ -637,8 +746,8 @@ export default function App() {
           Latihan <span className="hl">SKD CPNS</span>
         </h1>
         <p className="lead">
-          Latihan soal yang nggak bikin tegang. Pilih subtes, atur jumlah soalnya, terus gas kerjakan.
-          Habis itu cek pembahasannya biar makin paham.
+          Latihan soal yang nggak bikin tegang. Mulai dari 10 soal santai sampai simulasi penuh 110 soal,
+          lalu cek pembahasannya biar makin paham.
         </p>
       </header>
 
@@ -650,6 +759,12 @@ export default function App() {
           </p>
           <p>Skor TWK dan TIU: 5 poin per jawaban benar. TKP: 1 sampai 5 poin. Kosong: 0.</p>
           <p>Ambang batas kebutuhan umum: TWK 65, TIU 80, TKP 166. Ketiganya harus terpenuhi.</p>
+          {stats && (
+            <p>
+              <strong>Bank soal saat ini:</strong> {stats.total} soal (TWK {stats.counts.TWK}, TIU{" "}
+              {stats.counts.TIU}, TKP {stats.counts.TKP}).
+            </p>
+          )}
         </div>
 
         <h2>Mau latihan apa hari ini?</h2>
@@ -674,17 +789,35 @@ export default function App() {
         </div>
 
         <h2>Mau berapa soal?</h2>
-        <div className="modes three" role="radiogroup" aria-label="Jumlah soal">
-          {SIZES.map((n) => (
-            <label key={n} className={`mode ${size === n ? "active" : ""}`}>
-              <input type="radio" name="size" checked={size === n} onChange={() => setSize(n)} />
-              <span className="bubble" aria-hidden="true" />
-              <span className="mode-text">
-                <strong>{n} soal</strong>
-                <small>{minutesFor(n)} menit</small>
-              </span>
-            </label>
-          ))}
+        <div className="modes" role="radiogroup" aria-label="Jumlah soal">
+          {SIZES.map((n) => {
+            const ok = sizeAvailable(n, mode, stats);
+            return (
+              <label
+                key={n}
+                className={`mode ${size === n ? "active" : ""}`}
+                style={ok ? undefined : { opacity: 0.45, cursor: "not-allowed" }}
+              >
+                <input
+                  type="radio"
+                  name="size"
+                  checked={size === n}
+                  disabled={!ok}
+                  style={ok ? undefined : { cursor: "not-allowed" }}
+                  onChange={() => setSize(n)}
+                />
+                <span className="bubble" aria-hidden="true" />
+                <span className="mode-text">
+                  <strong>{n} soal</strong>
+                  <small>
+                    {ok
+                      ? `${minutesFor(n)} menit${n === FULL_SIZE ? ", simulasi penuh" : ""}`
+                      : unavailableReason(n, mode)}
+                  </small>
+                </span>
+              </label>
+            );
+          })}
         </div>
 
         <button className="btn primary big" disabled={loading} onClick={start}>

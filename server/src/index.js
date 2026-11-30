@@ -40,6 +40,22 @@ function quotaFor(count) {
   return { TWK: twk, TIU: tiu, TKP: Math.max(0, count - twk - tiu) };
 }
 
+// GET /api/stats -> jumlah soal per subtes di bank
+app.get("/api/stats", async (_req, res) => {
+  try {
+    const groups = await prisma.question.groupBy({
+      by: ["category"],
+      _count: { _all: true },
+    });
+    const counts = { TWK: 0, TIU: 0, TKP: 0 };
+    for (const g of groups) counts[g.category] = g._count._all;
+    res.json({ total: counts.TWK + counts.TIU + counts.TKP, counts });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Gagal mengambil statistik" });
+  }
+});
+
 // GET /api/questions/random?count=10&category=TWK|TIU|TKP
 // Tanpa category = campur dengan komposisi SKD asli, urutan TWK -> TIU -> TKP seperti CAT BKN.
 // Skor opsi sengaja TIDAK dikirim ke client supaya jawaban tidak bisa diintip.
