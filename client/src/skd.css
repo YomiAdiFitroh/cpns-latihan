@@ -1,4 +1,4 @@
-/* Tambahan untuk fitur SKD 2026: ukuran sesi, ambang batas, teks multibaris */
+/* Tambahan untuk fitur SKD 2026: ukuran sesi, ambang batas, layout kuis, teks multibaris */
 
 /* Soal figural, matriks, dan paragraf butuh baris baru */
 .question { white-space: pre-line; }
@@ -61,7 +61,7 @@
 /* Tombol teks kecil (Keluar dari sesi) */
 .linklike {
   display: block;
-  margin-top: 14px;
+  margin-top: 10px;
   padding: 8px 0;
   background: none;
   border: 0;
@@ -71,6 +71,115 @@
   cursor: pointer;
 }
 .linklike:hover { color: var(--ink); }
+
+/* ---------- Layout kuis dua kolom ---------- */
+.container.wide { max-width: 1040px; }
+.timerbar-inner { max-width: 1040px; }
+
+.quiz-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 22px;
+  align-items: start;
+}
+.quiz-main { min-width: 0; }
+
+/* Tombol Sebelumnya/Berikutnya menempel di bawah layar supaya tidak perlu scroll */
+.quiz-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 15;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 14px 0 16px;
+  background: linear-gradient(to top, var(--paper) 72%, rgba(238, 241, 248, 0));
+}
+.quiz-bar .spacer { flex: 1; }
+.btn.flagged { background: var(--stabilo); border-color: var(--ink); }
+.tips { margin-top: 4px; }
+
+/* Panel nomor soal di sebelah kanan */
+.quiz-aside {
+  position: sticky;
+  top: 86px;
+  padding: 16px;
+  margin-bottom: 0;
+}
+.aside-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.aside-list {
+  max-height: calc(100vh - 330px);
+  min-height: 80px;
+  overflow-y: auto;
+  padding: 4px 2px;
+  margin-bottom: 10px;
+}
+.aside-group { margin-bottom: 10px; }
+.aside-actions { display: flex; flex-direction: column; gap: 4px; }
+.aside-actions .btn { width: 100%; }
+
+.legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 0.78rem;
+  color: var(--graphite);
+  margin-bottom: 12px;
+}
+.legend-row span { display: inline-flex; align-items: center; gap: 5px; }
+.legend-dot {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: var(--sheet);
+}
+.legend-dot.done { background: var(--ink); }
+.legend-dot.flag { background: var(--stabilo); }
+
+/* Status nomor soal: terjawab, ragu-ragu, sedang dibuka */
+.ljk-dot.current { box-shadow: none; outline: 3px solid var(--ink); outline-offset: 2px; }
+.ljk-dot.flag { background: var(--stabilo); color: var(--ink); }
+.ljk-dot.flag.done { box-shadow: inset 0 0 0 3px var(--ink); }
+
+.only-mobile { display: none; }
+.sheet-backdrop { display: none; }
+
+@media (max-width: 899px) {
+  .quiz-layout { grid-template-columns: 1fr; }
+  .only-mobile { display: inline-block; }
+  .quiz-aside { display: none; }
+  /* Di layar sempit, panel nomor soal jadi lembar dari bawah */
+  .quiz-aside.open {
+    display: block;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    max-height: 78vh;
+    overflow-y: auto;
+    z-index: 40;
+    border-radius: 20px 20px 0 0;
+    box-shadow: 0 -8px 28px rgba(27, 31, 59, 0.25);
+  }
+  .quiz-aside.open .aside-list { max-height: 36vh; }
+  .sheet-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    background: rgba(27, 31, 59, 0.45);
+  }
+}
 
 /* ---------- SweetAlert2 disesuaikan dengan tema ---------- */
 .swal2-popup.swal-popup {

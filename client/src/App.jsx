@@ -215,6 +215,8 @@ export default function App() {
   const [stats, setStats] = useState(null);
   const [questions, setQuestions] = useState([]);
   const [answers, setAnswers] = useState({});
+  const [flags, setFlags] = useState({});
+  const [navOpen, setNavOpen] = useState(false);
   const [index, setIndex] = useState(0);
   const [result, setResult] = useState(null);
   const [history, setHistory] = useState([]);
@@ -299,7 +301,7 @@ export default function App() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [view, submitted]);
 
-  // Pintasan keyboard seperti CAT: A sampai E memilih jawaban, panah kiri/kanan pindah soal
+  // Pintasan keyboard seperti CAT: A sampai E memilih jawaban, R menandai ragu-ragu, panah pindah soal
   useEffect(() => {
     if (view !== "quiz" || submitted) return;
     const onKey = (e) => {
@@ -309,9 +311,12 @@ export default function App() {
       if (tag === "input" || tag === "textarea") return;
       const q = questions[index];
       if (!q) return;
-      const i = LETTERS.map((l) => l.toLowerCase()).indexOf(e.key.toLowerCase());
+      const key = e.key.toLowerCase();
+      const i = LETTERS.map((l) => l.toLowerCase()).indexOf(key);
       if (i >= 0 && i < q.options.length) {
         setAnswers((a) => ({ ...a, [q.id]: q.options[i].id }));
+      } else if (key === "r") {
+        setFlags((f) => ({ ...f, [q.id]: !f[q.id] }));
       } else if (e.key === "ArrowRight") {
         setIndex((n) => Math.min(questions.length - 1, n + 1));
       } else if (e.key === "ArrowLeft") {
@@ -354,6 +359,8 @@ export default function App() {
       deadlineRef.current = Date.now() + lim * 1000;
       setQuestions(qs);
       setAnswers({});
+      setFlags({});
+      setNavOpen(false);
       setIndex(0);
       setResult(null);
       setError("");
@@ -380,6 +387,7 @@ export default function App() {
     lockRef.current = true;
     // Kalau waktu habis saat popup konfirmasi masih terbuka, tutup popup-nya
     if (reason === "timeout") Swal.close();
+    setNavOpen(false);
     const left = Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000));
     setUsed(limit - left);
     setSubmitted(true);
@@ -420,19 +428,23 @@ export default function App() {
 
   async function submitManually() {
     if (lockRef.current) return;
+    setNavOpen(false);
     const blank = questions.length - Object.keys(answers).length;
+    const flagged = questions.filter((q) => flags[q.id]).length;
+    const issues = [];
+    if (blank > 0) issues.push(`${blank} soal belum kamu jawab (nilainya 0)`);
+    if (flagged > 0) issues.push(`${flagged} soal masih ditandai ragu-ragu`);
     const { isConfirmed } = await swal.fire({
-      icon: blank > 0 ? "warning" : "question",
-      title: blank > 0 ? "Masih ada soal kosong" : "Kumpulkan jawaban?",
-      text:
-        blank > 0
-          ? `${blank} soal belum kamu jawab dan nilainya 0. Tetap mau dikumpulkan?`
-          : "Semua soal sudah terjawab. Setelah dikumpulkan, jawabanmu nggak bisa diubah lagi.",
+      icon: issues.length ? "warning" : "question",
+      title: blank > 0 ? "Masih ada soal kosong" : flagged > 0 ? "Masih ada soal ragu-ragu" : "Kumpulkan jawaban?",
+      text: issues.length
+        ? `${issues.join(" dan ")}. Tetap mau dikumpulkan?`
+        : "Semua soal sudah terjawab. Setelah dikumpulkan, jawabanmu nggak bisa diubah lagi.",
       showCancelButton: true,
       confirmButtonText: "Kumpulkan",
       cancelButtonText: "Balik dulu",
       reverseButtons: true,
-      focusCancel: blank > 0,
+      focusCancel: issues.length > 0,
     });
     if (!isConfirmed || lockRef.current) return;
     finish("manual");
@@ -440,6 +452,7 @@ export default function App() {
 
   async function quit() {
     if (lockRef.current) return;
+    setNavOpen(false);
     const { isConfirmed } = await swal.fire({
       icon: "question",
       title: "Keluar dari sesi?",
@@ -459,6 +472,7 @@ export default function App() {
   if (view === "quiz") {
     const q = questions[index];
     const answeredCount = Object.keys(answers).length;
+    const flaggedCount = questions.filter((x) => flags[x.id]).length;
     const pctLeft = limit > 0 ? (remaining / limit) * 100 : 0;
     const timerClass = remaining <= 10 ? "critical" : remaining <= 60 ? "urgent" : "";
 
@@ -486,81 +500,132 @@ export default function App() {
           </div>
         </div>
 
-        <main className="container">
-          <section className="question-card">
-            <div className="tags">
-              <span className="tag">{q.category}</span>
-              {q.subCategory && <span className="tag soft">{q.subCategory}</span>}
-            </div>
-            <p className="question">{q.text}</p>
-            <div className="options">
-              {q.options.map((o, i) => (
-                <button
-                  key={o.id}
-                  disabled={submitted}
-                  aria-pressed={answers[q.id] === o.id}
-                  className={`option ${answers[q.id] === o.id ? "selected" : ""}`}
-                  onClick={() => setAnswers({ ...answers, [q.id]: o.id })}
-                >
-                  <span className="bubble">{LETTERS[i]}</span>
-                  <span>{o.label}</span>
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <div aria-label="Nomor soal" style={{ marginBottom: 18 }}>
-            {groups.map((g, gi) => (
-              <div key={gi} style={{ marginBottom: 10 }}>
-                {groups.length > 1 && <small className="hint">{g.category}</small>}
-                <div className="ljk" style={{ marginBottom: 0, marginTop: 4 }}>
-                  {g.items.map(([x, i]) => (
+        <main className="container wide">
+          <div className="quiz-layout">
+            {/* Kolom kiri: soal dan tombol navigasi yang menempel di bawah layar */}
+            <div className="quiz-main">
+              <section className="question-card">
+                <div className="tags">
+                  <span className="tag">{q.category}</span>
+                  {q.subCategory && <span className="tag soft">{q.subCategory}</span>}
+                </div>
+                <p className="question">{q.text}</p>
+                <div className="options">
+                  {q.options.map((o, i) => (
                     <button
-                      key={x.id}
+                      key={o.id}
                       disabled={submitted}
-                      className={`ljk-dot ${answers[x.id] !== undefined ? "done" : ""} ${
-                        i === index ? "current" : ""
-                      }`}
-                      aria-label={`Soal ${i + 1}${answers[x.id] !== undefined ? ", sudah dijawab" : ""}`}
-                      onClick={() => setIndex(i)}
+                      aria-pressed={answers[q.id] === o.id}
+                      className={`option ${answers[q.id] === o.id ? "selected" : ""}`}
+                      onClick={() => setAnswers({ ...answers, [q.id]: o.id })}
                     >
-                      {i + 1}
+                      <span className="bubble">{LETTERS[i]}</span>
+                      <span>{o.label}</span>
                     </button>
                   ))}
                 </div>
+              </section>
+
+              <div className="quiz-bar">
+                <button
+                  className="btn"
+                  disabled={index === 0 || submitted}
+                  onClick={() => setIndex(index - 1)}
+                >
+                  Sebelumnya
+                </button>
+                <button
+                  className="btn"
+                  disabled={index === questions.length - 1 || submitted}
+                  onClick={() => setIndex(index + 1)}
+                >
+                  Berikutnya
+                </button>
+                <span className="spacer" />
+                <button
+                  className={`btn ${flags[q.id] ? "flagged" : ""}`}
+                  disabled={submitted}
+                  aria-pressed={!!flags[q.id]}
+                  onClick={() => setFlags({ ...flags, [q.id]: !flags[q.id] })}
+                >
+                  🚩 Ragu-ragu
+                </button>
+                <button className="btn only-mobile" disabled={submitted} onClick={() => setNavOpen(true)}>
+                  Nomor ({answeredCount}/{questions.length})
+                </button>
               </div>
-            ))}
-          </div>
 
-          <div className="actions">
-            <button
-              className="btn"
-              disabled={index === 0 || submitted}
-              onClick={() => setIndex(index - 1)}
-            >
-              Sebelumnya
-            </button>
-            <button
-              className="btn"
-              disabled={index === questions.length - 1 || submitted}
-              onClick={() => setIndex(index + 1)}
-            >
-              Berikutnya
-            </button>
-            <span className="spacer" />
-            <button className="btn primary" disabled={loading || submitted} onClick={submitManually}>
-              {loading && submitted
-                ? "Lagi dikumpulkan..."
-                : `Kumpulkan (${answeredCount}/${questions.length})`}
-            </button>
-          </div>
+              <p className="hint tips">
+                Tips: tekan A sampai E untuk memilih jawaban, R untuk menandai ragu-ragu, panah kiri dan
+                kanan untuk pindah soal.
+              </p>
+            </div>
 
-          <p className="hint" style={{ marginTop: 14 }}>
-            Tips: tekan A sampai E untuk memilih jawaban, panah kiri dan kanan untuk pindah soal.
-          </p>
-          <button className="linklike" disabled={submitted} onClick={quit}>
-            Keluar dari sesi
-          </button>
+            {navOpen && <div className="sheet-backdrop" onClick={() => setNavOpen(false)} />}
+
+            {/* Kolom kanan: daftar nomor soal (di layar sempit menjadi lembar dari bawah) */}
+            <aside className={`quiz-aside panel ${navOpen ? "open" : ""}`} aria-label="Daftar nomor soal">
+              <div className="aside-head">
+                <strong>Nomor soal</strong>
+                <span className="hint">
+                  {answeredCount}/{questions.length} terjawab
+                  {flaggedCount > 0 ? `, ${flaggedCount} ragu` : ""}
+                </span>
+              </div>
+
+              <div className="aside-list">
+                {groups.map((g, gi) => (
+                  <div key={gi} className="aside-group">
+                    {groups.length > 1 && <small className="hint">{g.category}</small>}
+                    <div className="ljk" style={{ marginBottom: 0, marginTop: 4 }}>
+                      {g.items.map(([x, i]) => (
+                        <button
+                          key={x.id}
+                          disabled={submitted}
+                          className={`ljk-dot ${answers[x.id] !== undefined ? "done" : ""} ${
+                            flags[x.id] ? "flag" : ""
+                          } ${i === index ? "current" : ""}`}
+                          aria-label={`Soal ${i + 1}${answers[x.id] !== undefined ? ", sudah dijawab" : ""}${
+                            flags[x.id] ? ", ragu-ragu" : ""
+                          }`}
+                          onClick={() => {
+                            setIndex(i);
+                            setNavOpen(false);
+                          }}
+                        >
+                          {i + 1}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="legend-row">
+                <span>
+                  <i className="legend-dot done" /> Terjawab
+                </span>
+                <span>
+                  <i className="legend-dot" /> Kosong
+                </span>
+                <span>
+                  <i className="legend-dot flag" /> Ragu-ragu
+                </span>
+              </div>
+
+              <div className="aside-actions">
+                <button className="btn primary" disabled={loading || submitted} onClick={submitManually}>
+                  {loading && submitted ? "Lagi dikumpulkan..." : "Kumpulkan jawaban"}
+                </button>
+                <button className="linklike" disabled={submitted} onClick={quit}>
+                  Keluar dari sesi
+                </button>
+                <button className="btn only-mobile" onClick={() => setNavOpen(false)}>
+                  Tutup
+                </button>
+              </div>
+            </aside>
+          </div>
         </main>
 
         {overlay && (
