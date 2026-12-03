@@ -174,12 +174,16 @@ app.post("/api/submit", async (req, res) => {
 
     const totalScore = totals.TWK.score + totals.TIU.score + totals.TKP.score;
 
+    // Jumlah soal per subtes ikut disimpan supaya grafik perkembangan per subtes bisa dihitung
     const attempt = await prisma.attempt.create({
       data: {
         totalQuestions: review.length,
         twkScore: totals.TWK.score,
         tiuScore: totals.TIU.score,
         tkpScore: totals.TKP.score,
+        twkTotal: totals.TWK.total,
+        tiuTotal: totals.TIU.total,
+        tkpTotal: totals.TKP.total,
         totalScore,
       },
     });
@@ -191,12 +195,12 @@ app.post("/api/submit", async (req, res) => {
   }
 });
 
-// GET /api/attempts -> 20 riwayat terakhir
+// GET /api/attempts -> 50 riwayat terakhir (terbaru dulu)
 app.get("/api/attempts", async (_req, res) => {
   try {
     const attempts = await prisma.attempt.findMany({
       orderBy: { createdAt: "desc" },
-      take: 20,
+      take: 50,
     });
     res.json(attempts);
   } catch (err) {

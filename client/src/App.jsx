@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Swal from "sweetalert2";
+import ProgressChart from "./ProgressChart.jsx";
 
 const FULL_SIZE = 110;
 const SIZES = [10, 20, 30, FULL_SIZE];
@@ -53,6 +54,16 @@ async function api(path, options) {
 
 const fmt = (s) =>
   `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+
+// Persentase skor terhadap skor maksimal (5 poin per soal), supaya sesi berbeda ukuran bisa dibandingkan
+const pctOf = (a) => (a.totalQuestions > 0 ? (a.totalScore / (a.totalQuestions * 5)) * 100 : 0);
+
+// Selisih persentase sesi ini dengan sesi sebelumnya (riwayat diurutkan dari yang terbaru)
+function compareWithPrevious(history, attemptId) {
+  const idx = history.findIndex((h) => h.id === attemptId);
+  if (idx < 0 || idx + 1 >= history.length) return null;
+  return Math.round(pctOf(history[idx]) - pctOf(history[idx + 1]));
+}
 
 // Apakah bank soal cukup untuk ukuran sesi ini? Kalau data bank belum termuat, server yang menentukan.
 function sizeAvailable(n, mode, stats) {
@@ -597,6 +608,7 @@ export default function App() {
     const maxTotal = present.reduce((s, [, t]) => s + t.max, 0);
     const pct = maxTotal > 0 ? result.totalScore / maxTotal : 0;
     const timedOut = endedBy === "timeout";
+    const delta = compareWithPrevious(history, result.attemptId);
 
     let verdict = verdictFor(pct);
     let tone = pct >= 0.7 ? "good" : pct >= 0.5 ? "mid" : "low";
@@ -635,6 +647,15 @@ export default function App() {
             {timedOut ? "Waktunya habis duluan, jadi jawabanmu dikumpulkan otomatis. " : ""}
             {verdict.note}
           </p>
+          {delta !== null && (
+            <p style={{ fontWeight: 600, margin: "0 0 8px" }}>
+              {delta > 0
+                ? `Naik ${delta} poin persentase dibanding sesi sebelumnya 📈`
+                : delta < 0
+                ? `Turun ${-delta} poin persentase dibanding sesi sebelumnya. Wajar, soalnya beda-beda tiap sesi.`
+                : "Sama persis dengan sesi sebelumnya."}
+            </p>
+          )}
           <p className="hint">
             Waktu terpakai {fmt(used)} dari {fmt(limit)}
           </p>
@@ -736,7 +757,7 @@ export default function App() {
   }
 
   // ---------- HOME ----------
-  const bestScore = history.reduce((m, h) => Math.max(m, h.totalScore), 0);
+  const bestPct = history.length ? Math.round(Math.max(...history.map(pctOf))) : null;
 
   return (
     <main className="container">
@@ -826,33 +847,44 @@ export default function App() {
       </section>
 
       <section className="panel">
+        <h2>Perkembanganmu</h2>
+        <ProgressChart attempts={history} />
+      </section>
+
+      <section className="panel">
         <h2>Riwayat latihanmu</h2>
         {history.length === 0 ? (
           <p className="hint">Belum ada riwayat. Selesaikan satu sesi dulu, yuk.</p>
         ) : (
           <>
-            <p className="hint">Skor tertinggimu sejauh ini: {bestScore}</p>
+            <p className="hint">
+              Persentase skor tertinggimu sejauh ini: {bestPct}%. Menampilkan 10 sesi terakhir.
+            </p>
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
                     <th>Tanggal</th>
+                    <th>Soal</th>
                     <th>TWK</th>
                     <th>TIU</th>
                     <th>TKP</th>
                     <th>Total</th>
+                    <th>Persen</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {history.map((h) => (
+                  {history.slice(0, 10).map((h) => (
                     <tr key={h.id}>
                       <td>{new Date(h.createdAt).toLocaleString("id-ID")}</td>
+                      <td>{h.totalQuestions}</td>
                       <td>{h.twkScore}</td>
                       <td>{h.tiuScore}</td>
                       <td>{h.tkpScore}</td>
                       <td>
                         <strong>{h.totalScore}</strong>
                       </td>
+                      <td>{Math.round(pctOf(h))}%</td>
                     </tr>
                   ))}
                 </tbody>

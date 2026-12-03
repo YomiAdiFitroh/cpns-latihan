@@ -39,4 +39,7 @@ model Attempt {
   tiuScore       Int
   tkpScore       Int
   totalScore     Int
+  twkTotal       Int      @default(0)
+  tiuTotal       Int      @default(0)
+  tkpTotal       Int      @default(0)
 }
