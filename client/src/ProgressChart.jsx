@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { buildReportCsv, downloadCsv } from "./report.js";
 
 const MAX_PER_QUESTION = 5;
 
@@ -49,6 +50,7 @@ export default function ProgressChart({ attempts }) {
   const [key, setKey] = useState("total");
   const [range, setRange] = useState(20);
   const [hoverId, setHoverId] = useState(null);
+  const [exporting, setExporting] = useState(false);
   const tab = TABS.find((t) => t.key === key);
 
   // attempts datang dari yang terbaru; balik jadi kronologis lalu ambil sesuai rentang
@@ -60,6 +62,30 @@ export default function ProgressChart({ attempts }) {
   });
   const valid = points.filter((p) => p.v !== null);
   const vals = valid.map((p) => p.v);
+
+  // Unduh laporan lengkap (ringkasan, pesan, per materi, data grafik) sebagai CSV
+  async function exportCsv() {
+    setExporting(true);
+    try {
+      let topics = [];
+      let topicsOk = true;
+      try {
+        const res = await fetch("/api/report");
+        if (!res.ok) throw new Error("gagal");
+        topics = (await res.json()).topics || [];
+      } catch {
+        topicsOk = false;
+      }
+      const now = new Date();
+      const csv = buildReportCsv(attempts, topics, { now, topicsOk });
+      const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(
+        now.getDate()
+      ).padStart(2, "0")}`;
+      downloadCsv(`laporan-latihan-skd-${stamp}.csv`, csv);
+    } finally {
+      setExporting(false);
+    }
+  }
 
   if (m === 0) {
     return <p className="hint">Belum ada data. Selesaikan satu sesi dulu, nanti grafiknya muncul di sini.</p>;
@@ -359,6 +385,16 @@ export default function ProgressChart({ attempts }) {
           </p>
         </>
       )}
+
+      <div style={{ marginTop: 14, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+        <button className="btn" disabled={exporting} onClick={exportCsv}>
+          {exporting ? "Menyiapkan laporan..." : "⬇ Unduh laporan (CSV)"}
+        </button>
+        <small className="hint" style={{ flex: 1, minWidth: 220 }}>
+          Isinya ringkasan, kekuatan, hal yang perlu ditingkatkan, rekomendasi, performa per materi, dan data
+          grafik per sesi. Paling enak dibuka di Excel atau Google Sheets.
+        </small>
+      </div>
     </div>
   );
 }

@@ -174,7 +174,18 @@ app.post("/api/submit", async (req, res) => {
 
     const totalScore = totals.TWK.score + totals.TIU.score + totals.TKP.score;
 
-    // Jumlah soal per subtes ikut disimpan supaya grafik perkembangan per subtes bisa dihitung
+    // Hasil per soal disimpan (skor dan materinya disalin) untuk laporan perkembangan per materi
+    const answerRows = review.map((r) => {
+      const chosen = r.options.find((o) => o.id === r.chosenOptionId);
+      return {
+        questionId: r.questionId,
+        category: r.category,
+        subCategory: r.subCategory,
+        score: chosen ? chosen.score : 0,
+        answered: Boolean(chosen),
+      };
+    });
+
     const attempt = await prisma.attempt.create({
       data: {
         totalQuestions: review.length,
@@ -185,6 +196,7 @@ app.post("/api/submit", async (req, res) => {
         tiuTotal: totals.TIU.total,
         tkpTotal: totals.TKP.total,
         totalScore,
+        answers: { create: answerRows },
       },
     });
 
@@ -206,6 +218,48 @@ app.get("/api/attempts", async (_req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Gagal mengambil riwayat" });
+  }
+});
+
+// GET /api/report -> rekap per materi dari 50 sesi terakhir (dipakai untuk laporan CSV)
+app.get("/api/report", async (_req, res) => {
+  try {
+    const recent = await prisma.attempt.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      select: { id: true },
+    });
+    const ids = recent.map((a) => a.id);
+
+    const [scored, answered] = await Promise.all([
+      prisma.attemptAnswer.groupBy({
+        by: ["category", "subCategory"],
+        where: { attemptId: { in: ids } },
+        _count: { _all: true },
+        _sum: { score: true },
+      }),
+      prisma.attemptAnswer.groupBy({
+        by: ["category", "subCategory"],
+        where: { attemptId: { in: ids }, answered: true },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const keyOf = (g) => `${g.category}|${g.subCategory ?? ""}`;
+    const answeredMap = new Map(answered.map((g) => [keyOf(g), g._count._all]));
+
+    const topics = scored.map((g) => ({
+      category: g.category,
+      subCategory: g.subCategory,
+      total: g._count._all,
+      answered: answeredMap.get(keyOf(g)) ?? 0,
+      score: g._sum.score ?? 0,
+    }));
+
+    res.json({ topics });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Gagal membuat rekap laporan" });
   }
 });
 

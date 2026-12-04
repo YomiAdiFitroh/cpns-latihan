@@ -32,14 +32,30 @@ model Option {
 }
 
 model Attempt {
-  id             Int      @id @default(autoincrement())
-  createdAt      DateTime @default(now())
+  id             Int             @id @default(autoincrement())
+  createdAt      DateTime        @default(now())
   totalQuestions Int
   twkScore       Int
   tiuScore       Int
   tkpScore       Int
   totalScore     Int
-  twkTotal       Int      @default(0)
-  tiuTotal       Int      @default(0)
-  tkpTotal       Int      @default(0)
+  twkTotal       Int             @default(0)
+  tiuTotal       Int             @default(0)
+  tkpTotal       Int             @default(0)
+  answers        AttemptAnswer[]
+}
+
+// Hasil per soal untuk setiap sesi. Sengaja tanpa relasi ke Question karena soal
+// bisa dihapus dan diisi ulang lewat seed; kategori dan materi disalin ke sini.
+model AttemptAnswer {
+  id          Int      @id @default(autoincrement())
+  attemptId   Int
+  questionId  Int
+  category    Category
+  subCategory String?
+  score       Int
+  answered    Boolean
+  attempt     Attempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@index([attemptId])
 }
