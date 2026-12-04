@@ -1,4 +1,6 @@
-// Membangun laporan perkembangan latihan (CSV) dari riwayat sesi dan data per materi.
+import ExcelJS from "exceljs";
+
+// Membangun laporan perkembangan latihan dari riwayat sesi dan data per materi.
 // Semua pesan dibuat dari aturan sederhana berdasarkan data, bukan penilaian manusia.
 
 const MAX_PER_Q = 5;
@@ -220,14 +222,74 @@ function buildMessages({ sessions, subtes, topicRows, trend, now, topicsOk }) {
   return { strengths, weaknesses, recs };
 }
 
-// ---------- CSV ----------
-const esc = (v) => {
-  const s = v === null || v === undefined ? "" : String(v);
-  return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+// ---------- Excel workbook ----------
+const COLORS = {
+  ink: "FF1B1F3B",
+  paper: "FFEEF1F8",
+  sheet: "FFFFFFFF",
+  alternate: "FFF7F8FC",
+  line: "FFD3D9E8",
+  graphite: "FF565C7A",
+  yellow: "FFFFD84D",
+  green: "FFD9F3E6",
+  red: "FFFDE1E4",
 };
-const line = (cells) => cells.map(esc).join(";");
+const borderBottom = { style: "thin", color: { argb: COLORS.line } };
+const percentageFormat = "0.0%";
 
-export function buildReportCsv(attempts, topics, opts = {}) {
+function addReportSheet(workbook, { name, title, subtitle, headers, rows, widths, percentColumns = [], dateColumns = [], messageRows = false }) {
+  const sheet = workbook.addWorksheet(name);
+  const lastColumn = headers.length;
+  sheet.mergeCells(1, 1, 1, lastColumn);
+  sheet.getCell(1, 1).value = title;
+  sheet.getCell(1, 1).font = { name: "Arial", size: 18, bold: true, color: { argb: "FFFFFFFF" } };
+  sheet.getCell(1, 1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: COLORS.ink } };
+  sheet.getCell(1, 1).alignment = { vertical: "middle" };
+  sheet.getRow(1).height = 34;
+
+  sheet.mergeCells(2, 1, 2, lastColumn);
+  sheet.getCell(2, 1).value = subtitle;
+  sheet.getCell(2, 1).font = { name: "Arial", size: 10, color: { argb: COLORS.graphite } };
+  sheet.getCell(2, 1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: COLORS.paper } };
+  sheet.getCell(2, 1).alignment = { vertical: "middle", wrapText: true };
+  sheet.getRow(2).height = 28;
+  sheet.getRow(3).height = 8;
+
+  const header = sheet.getRow(4);
+  header.values = headers;
+  header.height = 28;
+  header.eachCell((cell) => {
+    cell.font = { name: "Arial", bold: true, color: { argb: "FFFFFFFF" } };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: COLORS.ink } };
+    cell.alignment = { vertical: "middle", wrapText: true };
+    cell.border = { bottom: { style: "medium", color: { argb: COLORS.yellow } } };
+  });
+
+  rows.forEach((values, index) => {
+    const row = sheet.addRow(values);
+    row.height = messageRows ? 38 : 24;
+    row.eachCell({ includeEmpty: true }, (cell, column) => {
+      cell.font = { name: "Arial", size: 10, color: { argb: COLORS.ink } };
+      cell.fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: index % 2 === 0 ? COLORS.sheet : COLORS.alternate },
+      };
+      cell.alignment = { vertical: "middle", wrapText: messageRows || column === 1 };
+      cell.border = { bottom: borderBottom };
+      if (percentColumns.includes(column)) cell.numFmt = percentageFormat;
+      if (dateColumns.includes(column) && cell.value instanceof Date) cell.numFmt = "dd mmm yyyy hh:mm";
+    });
+  });
+
+  sheet.columns = widths.map((width) => ({ width }));
+  sheet.views = [{ state: "frozen", ySplit: 4 }];
+  if (rows.length) sheet.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + rows.length, column: lastColumn } };
+  sheet.pageSetup = { orientation: lastColumn > 6 ? "landscape" : "portrait", fitToWidth: 1, fitToHeight: 0 };
+  return sheet;
+}
+
+export function buildReportWorkbook(attempts, topics, opts = {}) {
   const now = opts.now || new Date();
   const topicsOk = opts.topicsOk !== false;
 
@@ -237,95 +299,124 @@ export function buildReportCsv(attempts, topics, opts = {}) {
   const trend = trendOf(sessions);
   const msg = buildMessages({ sessions, subtes, topicRows, trend, now, topicsOk });
 
-  const rows = [];
-  const add = (...cells) => rows.push(line(cells));
-  const blank = () => rows.push("");
-
-  add("LAPORAN PERKEMBANGAN LATIHAN SKD CPNS");
-  add("Dibuat pada", fmtDateTime(now));
-  if (sessions.length) {
-    add("Cakupan", `${sessions.length} sesi, ${fmtDate(sessions[0].date)} sampai ${fmtDate(sessions[sessions.length - 1].date)}`);
-  } else {
-    add("Cakupan", "Belum ada sesi");
-  }
-  blank();
-
-  // Ringkasan
   const pcts = sessions.map((s) => s.pct).filter((v) => v !== null);
   const bestIdx = pcts.length ? sessions.findIndex((s) => s.pct === Math.max(...pcts)) : -1;
-  add("RINGKASAN");
-  add("Indikator", "Nilai");
-  add("Jumlah sesi", sessions.length);
-  add("Total soal dikerjakan", sessions.reduce((s, x) => s + x.questions, 0));
-  add("Rata-rata persentase skor (total)", pcts.length ? r0(avg(pcts)) : "-");
-  add("Sesi terbaik", bestIdx >= 0 ? `${r0(sessions[bestIdx].pct)} (${fmtDate(sessions[bestIdx].date)})` : "-");
-  add("Sesi terakhir", sessions.length ? r0(sessions[sessions.length - 1].pct) : "-");
-  add(
-    "Tren",
-    trend
-      ? trend.d > 0
-        ? `Naik ${trend.d} poin persentase dibanding ${trend.unit}`
-        : trend.d < 0
-        ? `Turun ${-trend.d} poin persentase dibanding ${trend.unit}`
-        : `Stabil dibanding ${trend.unit}`
-      : "Belum cukup data"
-  );
-  add("Simulasi penuh 110 soal", `${sessions.filter((s) => s.questions >= FULL_SIZE).length} kali`);
-  blank();
+  const scope = sessions.length
+    ? `${sessions.length} sesi, ${fmtDate(sessions[0].date)} sampai ${fmtDate(sessions[sessions.length - 1].date)}`
+    : "Belum ada sesi";
+  const subtitle = `Dibuat ${fmtDateTime(now)}  |  Cakupan: ${scope}`;
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "Latihan SKD CPNS";
+  workbook.created = now;
+  workbook.modified = now;
 
-  // Posisi terhadap ambang
-  add("POSISI TERHADAP AMBANG BATAS");
-  add("Subtes", "Jumlah sesi", "Rata-rata", "Terbaik", "Terakhir", "Ambang (persen)", "Selisih rata-rata vs ambang (poin persentase)", "Status");
-  for (const c of CATS) {
-    const s = subtes[c];
-    add(c, s.n, r0(s.avg), r0(s.best), r0(s.last), r0(s.passing), s.avg === null ? "-" : Math.round(s.avg - s.passing), s.status);
+  addReportSheet(workbook, {
+    name: "Ringkasan",
+    title: "Laporan Perkembangan Latihan SKD CPNS",
+    subtitle,
+    headers: ["Indikator", "Nilai"],
+    widths: [42, 72],
+    rows: [
+      ["Jumlah sesi", sessions.length],
+      ["Total soal dikerjakan", sessions.reduce((sum, session) => sum + session.questions, 0)],
+      ["Rata-rata persentase skor total", pcts.length ? avg(pcts) / 100 : null],
+      ["Sesi terbaik", bestIdx >= 0 ? `${r0(sessions[bestIdx].pct)} (${fmtDate(sessions[bestIdx].date)})` : "Belum ada data"],
+      ["Sesi terakhir", sessions.length ? r0(sessions[sessions.length - 1].pct) : "Belum ada data"],
+      [
+        "Tren",
+        trend
+          ? trend.d > 0
+            ? `Naik ${trend.d} poin persentase dibanding ${trend.unit}`
+            : trend.d < 0
+              ? `Turun ${-trend.d} poin persentase dibanding ${trend.unit}`
+              : `Stabil dibanding ${trend.unit}`
+          : "Belum cukup data",
+      ],
+      ["Simulasi penuh 110 soal", sessions.filter((session) => session.questions >= FULL_SIZE).length],
+    ],
+  });
+  workbook.getWorksheet("Ringkasan").getCell("B7").numFmt = percentageFormat;
+
+  addReportSheet(workbook, {
+    name: "Ambang SKD",
+    title: "Posisi Terhadap Ambang Batas",
+    subtitle,
+    headers: ["Subtes", "Jumlah sesi", "Rata-rata", "Terbaik", "Terakhir", "Ambang", "Selisih (poin persentase)", "Status"],
+    widths: [14, 14, 14, 14, 14, 14, 25, 28],
+    percentColumns: [3, 4, 5, 6],
+    rows: CATS.map((category) => {
+      const result = subtes[category];
+      return [
+        category,
+        result.n,
+        result.avg === null ? null : result.avg / 100,
+        result.best === null ? null : result.best / 100,
+        result.last === null ? null : result.last / 100,
+        result.passing / 100,
+        result.avg === null ? null : Math.round(result.avg - result.passing),
+        result.status,
+      ];
+    }),
+  });
+  for (let row = 5; row <= 7; row += 1) {
+    workbook.getWorksheet("Ambang SKD").getCell(row, 7).numFmt = '+0" pp";-0" pp";0" pp"';
   }
-  blank();
 
-  // Pesan
-  add("KEKUATAN");
-  add("No", "Pesan");
-  msg.strengths.forEach((m, i) => add(i + 1, m));
-  blank();
-  add("YANG PERLU DITINGKATKAN");
-  add("No", "Pesan");
-  msg.weaknesses.forEach((m, i) => add(i + 1, m));
-  blank();
-  add("REKOMENDASI");
-  add("No", "Pesan");
-  msg.recs.forEach((m, i) => add(i + 1, m));
-  blank();
+  const analysisRows = [
+    ...msg.strengths.map((message, index) => ["Kekuatan", index + 1, message]),
+    ...msg.weaknesses.map((message, index) => ["Perlu ditingkatkan", index + 1, message]),
+    ...msg.recs.map((message, index) => ["Rekomendasi", index + 1, message]),
+  ];
+  const analysisSheet = addReportSheet(workbook, {
+    name: "Analisis",
+    title: "Analisis & Rekomendasi",
+    subtitle,
+    headers: ["Bagian", "No.", "Pesan"],
+    widths: [24, 10, 110],
+    rows: analysisRows,
+    messageRows: true,
+  });
+  analysisRows.forEach((row, index) => {
+    if (row[0] === "Kekuatan") analysisSheet.getCell(index + 5, 1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: COLORS.green } };
+    if (row[0] === "Perlu ditingkatkan") analysisSheet.getCell(index + 5, 1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: COLORS.red } };
+    if (row[0] === "Rekomendasi") analysisSheet.getCell(index + 5, 1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFF4BF" } };
+  });
 
-  // Per materi
-  add("PERFORMA PER MATERI");
-  if (topicRows.length === 0) {
-    add("Belum ada data per materi.");
-  } else {
-    add("Subtes", "Materi", "Soal dikerjakan", "Dijawab", "Skor", "Skor maksimal", "Persentase", "Penilaian");
-    for (const t of topicRows) add(t.category, t.subCategory, t.total, t.answered, t.score, t.max, r0(t.pct), t.verdict);
-  }
-  blank();
+  addReportSheet(workbook, {
+    name: "Per Materi",
+    title: "Performa Per Materi",
+    subtitle,
+    headers: ["Subtes", "Materi", "Jumlah soal", "Dijawab", "Skor", "Skor maksimal", "Persentase", "Penilaian"],
+    widths: [14, 34, 16, 14, 12, 16, 15, 26],
+    percentColumns: [7],
+    rows: topicRows.length
+      ? topicRows.map((topic) => [topic.category, topic.subCategory, topic.total, topic.answered, topic.score, topic.max, topic.pct / 100, topic.verdict])
+      : [["-", "Belum ada data per materi", null, null, null, null, null, "-"]],
+  });
 
-  // Data grafik
-  add("DATA GRAFIK PER SESI");
-  add(
-    "Sesi ke", "Tanggal", "Jumlah soal", "Skor total", "Skor maksimal", "Persen total", "Rata-rata 3 sesi",
-    "TWK soal", "TWK skor", "TWK persen", "TIU soal", "TIU skor", "TIU persen", "TKP soal", "TKP skor", "TKP persen",
-    "Lewat ambang semua subtes"
-  );
-  for (const s of sessions) {
-    const cells = [s.index, fmtDateTime(s.date), s.questions, s.score, s.max, r0(s.pct), r0(s.ma3)];
-    for (const c of CATS) {
-      const t = s.per[c];
-      cells.push(t ? t.n : "-", t ? t.score : "-", t ? r0(t.pct) : "-");
-    }
-    cells.push(s.passedAll === null ? "-" : s.passedAll ? "Ya" : "Tidak");
-    add(...cells);
-  }
-  blank();
+  addReportSheet(workbook, {
+    name: "Data Grafik",
+    title: "Data Grafik Per Sesi",
+    subtitle: "Data numerik disediakan agar mudah dipakai membuat grafik di Excel atau Google Sheets.",
+    headers: [
+      "Sesi ke", "Tanggal", "Jumlah soal", "Skor total", "Skor maksimal", "Persentase total", "Rata-rata 3 sesi",
+      "TWK soal", "TWK skor", "TWK persen", "TIU soal", "TIU skor", "TIU persen", "TKP soal", "TKP skor", "TKP persen",
+      "Lewat ambang semua subtes",
+    ],
+    widths: [10, 22, 14, 14, 16, 18, 19, 12, 12, 14, 12, 12, 14, 12, 12, 14, 28],
+    percentColumns: [6, 7, 10, 13, 16],
+    dateColumns: [2],
+    rows: sessions.map((session) => {
+      const values = [session.index, session.date, session.questions, session.score, session.max, session.pct / 100, session.ma3 === null ? null : session.ma3 / 100];
+      for (const category of CATS) {
+        const result = session.per[category];
+        values.push(result ? result.n : null, result ? result.score : null, result ? result.pct / 100 : null);
+      }
+      values.push(session.passedAll === null ? "Belum tersedia" : session.passedAll ? "Ya" : "Tidak");
+      return values;
+    }),
+  });
 
-  // Catatan
-  add("CATATAN");
   const notes = [
     "Persentase = skor dibagi skor maksimal (5 poin per soal), supaya sesi dengan jumlah soal berbeda bisa dibandingkan.",
     `Ambang batas SKD 2026 kebutuhan umum (Kepmen PANRB 674/2026) dalam persen: TWK ${r0(passingPct("TWK"))}, TIU ${r0(passingPct("TIU"))}, TKP ${r0(passingPct("TKP"))}. Pada sesi pendek ini hanya estimasi kasar.`,
@@ -335,14 +426,21 @@ export function buildReportCsv(attempts, topics, opts = {}) {
     "Soal latihan dibuat sendiri dan bukan soal resmi BKN, jadi laporan ini bersifat indikatif.",
     "Laporan mencakup maksimal 50 sesi terakhir. Semua pesan dibuat otomatis dari aturan sederhana berdasarkan datamu.",
   ];
-  notes.forEach((n, i) => add(i + 1, n));
-
-  return "sep=;\r\n" + rows.join("\r\n") + "\r\n";
+  addReportSheet(workbook, {
+    name: "Catatan",
+    title: "Catatan & Metodologi",
+    subtitle,
+    headers: ["No.", "Catatan"],
+    widths: [10, 120],
+    rows: notes.map((note, index) => [index + 1, note]),
+    messageRows: true,
+  });
+  return workbook;
 }
 
-export function downloadCsv(filename, content) {
-  // BOM di depan supaya Excel membaca huruf dan tanda baca dengan benar (UTF-8)
-  const blob = new Blob(["\uFEFF" + content], { type: "text/csv;charset=utf-8" });
+export async function downloadXlsx(filename, workbook) {
+  const buffer = await workbook.xlsx.writeBuffer();
+  const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

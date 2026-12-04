@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { buildReportCsv, downloadCsv } from "./report.js";
+import { buildReportWorkbook, downloadXlsx } from "./report.js";
 
 const MAX_PER_QUESTION = 5;
 
@@ -51,6 +51,7 @@ export default function ProgressChart({ attempts }) {
   const [range, setRange] = useState(20);
   const [hoverId, setHoverId] = useState(null);
   const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
   const tab = TABS.find((t) => t.key === key);
 
   // attempts datang dari yang terbaru; balik jadi kronologis lalu ambil sesuai rentang
@@ -63,9 +64,10 @@ export default function ProgressChart({ attempts }) {
   const valid = points.filter((p) => p.v !== null);
   const vals = valid.map((p) => p.v);
 
-  // Unduh laporan lengkap (ringkasan, pesan, per materi, data grafik) sebagai CSV
-  async function exportCsv() {
+  // Unduh laporan terstruktur dengan sheet terpisah untuk tiap bagian.
+  async function exportReport() {
     setExporting(true);
+    setExportError("");
     try {
       let topics = [];
       let topicsOk = true;
@@ -77,11 +79,14 @@ export default function ProgressChart({ attempts }) {
         topicsOk = false;
       }
       const now = new Date();
-      const csv = buildReportCsv(attempts, topics, { now, topicsOk });
+      const workbook = buildReportWorkbook(attempts, topics, { now, topicsOk });
       const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(
         now.getDate()
       ).padStart(2, "0")}`;
-      downloadCsv(`laporan-latihan-skd-${stamp}.csv`, csv);
+      await downloadXlsx(`laporan-latihan-skd-${stamp}.xlsx`, workbook);
+    } catch (error) {
+      console.error("Gagal menyiapkan laporan latihan.", error);
+      setExportError("Laporan gagal dibuat. Coba lagi beberapa saat.");
     } finally {
       setExporting(false);
     }
@@ -387,14 +392,15 @@ export default function ProgressChart({ attempts }) {
       )}
 
       <div style={{ marginTop: 14, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-        <button className="btn" disabled={exporting} onClick={exportCsv}>
-          {exporting ? "Menyiapkan laporan..." : "⬇ Unduh laporan (CSV)"}
+        <button className="btn" disabled={exporting} onClick={exportReport}>
+          {exporting ? "Menyiapkan laporan..." : "⬇ Unduh laporan (Excel)"}
         </button>
         <small className="hint" style={{ flex: 1, minWidth: 220 }}>
           Isinya ringkasan, kekuatan, hal yang perlu ditingkatkan, rekomendasi, performa per materi, dan data
-          grafik per sesi. Paling enak dibuka di Excel atau Google Sheets.
+          grafik per sesi dalam sheet terpisah. Bisa dibuka di Excel atau Google Sheets.
         </small>
       </div>
+      {exportError && <p className="error" role="alert" style={{ marginTop: 8 }}>{exportError}</p>}
     </div>
   );
 }
