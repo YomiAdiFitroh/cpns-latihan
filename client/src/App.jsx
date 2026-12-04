@@ -55,6 +55,21 @@ async function api(path, options) {
 const fmt = (s) =>
   `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
+function renderInlineSvg(value, alt) {
+  return String(value).split(/(<svg\b[\s\S]*?<\/svg>)/gi).map((part, index) => {
+    if (!/^<svg\b/i.test(part)) return part;
+    const description = part.match(/\baria-label="([^"]*)"/i);
+    return (
+      <img
+        key={`inline-svg-${index}`}
+        className="inline-svg"
+        src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(part)}`}
+        alt={description ? description[1] : alt}
+      />
+    );
+  });
+}
+
 // Persentase skor terhadap skor maksimal (5 poin per soal), supaya sesi berbeda ukuran bisa dibandingkan
 const pctOf = (a) => (a.totalQuestions > 0 ? (a.totalScore / (a.totalQuestions * 5)) * 100 : 0);
 
@@ -509,7 +524,7 @@ export default function App() {
                   <span className="tag">{q.category}</span>
                   {q.subCategory && <span className="tag soft">{q.subCategory}</span>}
                 </div>
-                <p className="question">{q.text}</p>
+                <p className="question">{renderInlineSvg(q.text, "Ilustrasi soal")}</p>
                 <div className="options">
                   {q.options.map((o, i) => (
                     <button
@@ -520,7 +535,7 @@ export default function App() {
                       onClick={() => setAnswers({ ...answers, [q.id]: o.id })}
                     >
                       <span className="bubble">{LETTERS[i]}</span>
-                      <span>{o.label}</span>
+                      <span>{renderInlineSvg(o.label, "Ilustrasi pilihan")}</span>
                     </button>
                   ))}
                 </div>
@@ -790,7 +805,7 @@ export default function App() {
                 {r.subCategory && <span className="tag soft">{r.subCategory}</span>}
                 <span className="tag soft">Soal {i + 1}</span>
               </div>
-              <p className="question">{r.text}</p>
+              <p className="question">{renderInlineSvg(r.text, "Ilustrasi soal")}</p>
               <ul className="review-options">
                 {r.options.map((o) => {
                   const isBest = o.id === r.bestOptionId;
@@ -799,7 +814,7 @@ export default function App() {
                     <li key={o.id} className={`${isBest ? "best" : ""} ${isChosen && !isBest ? "wrong" : ""}`}>
                       <span className="mark">{isBest ? "✓" : isChosen ? "✗" : "•"}</span>
                       <span>
-                        {o.label}
+                        {renderInlineSvg(o.label, "Ilustrasi pilihan")}
                         {r.category === "TKP" && <em> (skor {o.score})</em>}
                         {isChosen && <strong className="chip"> Pilihanmu</strong>}
                         {isBest && <strong className="chip chip-good"> Terbaik</strong>}

@@ -31,6 +31,7 @@ function validate(q, label) {
 
 async function main() {
   if (!fs.existsSync(dir)) throw new Error(`Folder batches tidak ditemukan: ${dir}`);
+  // Semua file JavaScript dalam folder batch otomatis terdaftar saat proses seed.
   const files = fs.readdirSync(dir).filter((f) => f.endsWith(".js")).sort();
   if (files.length === 0) {
     console.log("Belum ada file batch.");

@@ -192,6 +192,7 @@ th { color: var(--graphite); font-weight: 600; }
 }
 .tag.soft { background: var(--stabilo-soft); color: var(--ink); }
 .question { font-size: 1.12rem; line-height: 1.55; margin: 0 0 18px; font-weight: 500; }
+.inline-svg { display: block; width: min(100%, 220px); height: auto; }
 
 .options { display: flex; flex-direction: column; gap: 10px; }
 .option {
